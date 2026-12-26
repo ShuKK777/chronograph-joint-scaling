@@ -1,4 +1,4 @@
-"""Frozen CN inputs and preregistered cells. Import has no run side effects."""
+"""Frozen market inputs and preregistered cells. Import has no run side effects."""
 import hashlib
 import os
 import sys
@@ -9,6 +9,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 V5 = Path(os.environ.get('DIVERSITY_V5', HERE.parent))
 BASE = V5
+from markets import TARGET
 INDEX = 'ece1d673d6b8a59a5d94da01e88badfeffcbd631f7b8266481950f07e9f87a92'
 from design import (SEEDS, YEARS, FOLDS, WINDOW, BATCH, UPDATES, SCALE, FIRST,
                     draws, train_days, cut, split)
@@ -56,7 +57,7 @@ def digest(path):
         return h.hexdigest()
 
 def panel(keys):
-    return {k: np.load(BASE/'cn'/f'{k}.npy', mmap_mode='r') for k in keys.split()}
+    return {k: np.load(BASE/TARGET/f'{k}.npy', mmap_mode='r') for k in keys.split()}
 
 def annual(dates, year):
     return np.arange(cut(dates,year), min(len(dates)-2,cut(dates,year+1)))

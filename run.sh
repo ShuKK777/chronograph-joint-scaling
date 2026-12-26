@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-umask 027
+umask 077
 source env.sh
 prepare() {
     bash -n node.sh
     python -B -c 'import torch; print(torch.__version__,torch.version.cuda)'
-    CUDA_VISIBLE_DEVICES="" python -B -m unittest -v test_joint test_cluster
-    CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
+    JSTUDY=cn CUDA_VISIBLE_DEVICES="" python -B -m unittest -v test_joint test_cluster test_markets
+    JSTUDY=cn CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
+    JSTUDY=focus CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
     python -B fetch.py
+    python -B markets.py
 }
 case "${1:-}" in
     check) prepare ;;

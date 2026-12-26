@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-umask 027
+umask 077
 source env.sh
 rank="${1:-${NODE_RANK:-${SLURM_NODEID:-${GROUP_RANK:-${RANK:-}}}}}"
 [[ "$rank" =~ ^[0-7]$ ]] || { echo 'Expect one node process for each node rank 0..7'; exit 2; }
@@ -53,14 +53,19 @@ if [[ ! -f "$OUT/nodes/$rank.trained" ]];then
 fi
 if [[ "${TRAIN_ONLY:-0}" == 1 ]]; then exit 0;fi
 wait_for trained
+score=score.py
+report=analysis.py
+if [[ "${JSTUDY:-cn}" == focus ]]; then score=market_report.py; report=market_report.py; fi
 if [[ ! -f "$OUT/nodes/$rank.scored" ]];then
-    CUDA_VISIBLE_DEVICES="" python -Bu score.py "$OUT" "$rank" > "$log/score.log" 2>&1
+    CUDA_VISIBLE_DEVICES="" python -Bu "$score" "$OUT" "$rank" > "$log/score.log" 2>&1
     touch "$OUT/nodes/$rank.scored"
 fi
 if [[ "$rank" == 0 ]];then
     wait_for scored
-    CUDA_VISIBLE_DEVICES="" python -Bu analysis.py "$OUT" > "$log/analysis.log" 2>&1
-    CUDA_VISIBLE_DEVICES="" python -Bu extrapolate.py "$OUT" "$OUT" >> "$log/analysis.log" 2>&1
+    CUDA_VISIBLE_DEVICES="" python -Bu "$report" "$OUT" > "$log/analysis.log" 2>&1
+    if [[ "${JSTUDY:-cn}" != focus ]]; then
+        CUDA_VISIBLE_DEVICES="" python -Bu extrapolate.py "$OUT" "$OUT" >> "$log/analysis.log" 2>&1
+    fi
     touch "$OUT/DONE"
     echo "Done: $OUT/REPORT.md"
 fi

@@ -3,7 +3,7 @@ from collections import defaultdict
 from statistics import median
 from datetime import datetime
 import sys,json
-from cluster import SEEDS,FOLDS,partition,COST
+from cluster import SEEDS,FOLDS,partition,COST,TOTAL
 root=Path(sys.argv[1])
 jobs=defaultdict(list)
 counts=defaultdict(int)
@@ -19,7 +19,7 @@ for seed in SEEDS:
                     jobs[c.arch].append(record['points']['s2048']['seconds'])
                 else:
                     pending[rank,seed].append(c.arch)
-print('Completed fits:',sum(counts.values()),'/ 8472')
+print('Completed fits:',sum(counts.values()),'/',TOTAL)
 print('Per node:',[sum(counts[r,s] for s in SEEDS) for r in range(8)])
 print('Median seconds per 2048 updates:',{k:round(median(v),2) for k,v in jobs.items()})
 print('Failure markers:',[p.name for p in (root/'nodes').glob('*.failed')])

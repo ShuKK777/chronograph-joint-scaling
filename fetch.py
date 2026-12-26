@@ -16,4 +16,4 @@ for digest,name in paths:
             h.update(buf)
     if digest!=h.hexdigest():
         sys.exit('Input hash mismatch: '+name)
-print('Verified',len(paths),'frozen arrays')
+print('Verified',len(paths),'frozen input files')

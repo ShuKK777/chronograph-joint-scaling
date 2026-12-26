@@ -1,13 +1,45 @@
 #!/usr/bin/env bash
-# SSH controller, one invocation for all 64 workers.
+# One controller. Never transmit local.sh, hosts.txt, or the controller's Hub credentials.
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
-if [[ -f local.sh ]];then source ./local.sh; fi
-if [[ -n "${CONTROLLER_ENV:-}" ]];then source "$CONTROLLER_ENV";fi
+if [[ -f local.sh ]]; then source ./local.sh; fi
+if [[ -n "${CONTROLLER_ENV:-}" ]]; then source "$CONTROLLER_ENV"; fi
 case "${1:-start}" in
-    check) exec bash run.sh ssh-check "${2:-hosts.txt}" ;;
-    start|resume) exec bash run.sh ssh "${2:-hosts.txt}" ;;
-    status) exec bash run.sh ssh-status "${2:-hosts.txt}" ;;
-    *) echo 'Usage: bash start.sh [check|start|resume|status] [hosts.txt]' >&2;exit 2;;
+  start|resume) action=ssh ;;
+  check) action=ssh-check ;;
+  status) action=ssh-status ;;
+  *) echo 'Usage: bash start.sh [check|start|resume|status] [hosts.txt]' >&2;exit 2 ;;
 esac
+case "${STUDIES:-all}" in
+  all) studies=(cn us_equities us_etf focus) ;;
+  independent) studies=(cn us_equities us_etf) ;;
+  cn|us_equities|us_etf|focus) studies=("$STUDIES") ;;
+  *) echo 'Unknown STUDIES' >&2;exit 2 ;;
+esac
+dest="${OUTPUT_DIR:-$HOME/joint-results/markets01}"
+base="${REMOTE_BASE:-joint-worker/markets01}"
+export DATA_DIR="${DATA_DIR:-$HOME/joint-markets}"
+if [[ "$action" != ssh-status ]]; then
+    mkdir -p "$dest"
+    exec 7>"$dest/.suite"
+    flock -n 7 || { echo 'A controller already owns this run';exit 1; }
+    bash run.sh check
+    signature=$(sha256sum $(cat CODE_FILES) | sha256sum | cut -d' ' -f1)
+    if [[ -e "$dest/code.sha256" ]]; then
+        [[ "$(cat "$dest/code.sha256")" == "$signature" ]] || { echo 'Source changed. Use a new run directory.'; exit 2; }
+    elif [[ "$action" == ssh ]]; then
+        echo "$signature" > "$dest/code.sha256"
+    fi
+fi
+for study in "${studies[@]}"; do
+    echo "Study $study ($action)"
+    export JSTUDY="$study" OUTPUT_DIR="$dest/$study" REMOTE_BASE="$base/$study"
+    source env.sh
+    if [[ "$action" == ssh-check ]]; then export OUT="$dest/.preflight"; fi
+    python -Bu ssh_cluster.py "$action" "${2:-hosts.txt}"
+    if [[ "$action" == ssh-check ]]; then break; fi
+    if [[ "$action" == ssh ]]; then
+        test -s "$OUT/REPORT.md" && test -f "$OUT/DONE" || exit 1
+    fi
+done

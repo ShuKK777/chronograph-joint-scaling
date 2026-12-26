@@ -1,7 +1,7 @@
 """SSH orchestration with shared and per-node storage. No remote credential copying."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from contextlib import contextmanager
+from markets import STUDY,FOCUS,TOTAL
 import json,os,shlex,subprocess,sys,re,uuid,shutil,fcntl
 
 HERE=Path(__file__).resolve().parent
@@ -61,7 +61,7 @@ def status():
         return i,count
     counts=pool(inspect,enumerate(config['hosts']))
     print('Per node:',counts)
-    print('Confirmed completed fits:',sum(n for _,n in counts if n is not None),'/ 8472')
+    print('Confirmed completed fits:',sum(n for _,n in counts if n is not None),'/',TOTAL)
     print('Final report ready:',(OUT/'DONE').is_file())
 
 def main(action,file):
@@ -102,7 +102,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
     print('Verified 64 H20s. Mode:',mode,'versions:',rows[0]['versions'],flush=True)
     if action=='ssh-check':
         return
-    config=dict(mode=mode,hosts=nodes,versions=rows[0]['versions'],base=REMOTE)
+    config=dict(study=STUDY,mode=mode,hosts=nodes,versions=rows[0]['versions'],base=REMOTE)
     dest=OUT/'ssh-config.json'
     if dest.exists():
         assert json.loads(dest.read_text())==config,'Keep the same hosts and storage when resuming'
@@ -128,7 +128,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
             cmd=f'cd {quote(str(HERE))} && export DATA_DIR={quote(str(DATA))} OUTPUT_DIR={quote(str(OUT))} TRAIN_ONLY=0'
         else:
             cmd=f'cd {REMOTE}/node-{rank}/code && export DATA_DIR="$PWD/../inputs" OUTPUT_DIR="$PWD/../out" TRAIN_ONLY=1'
-        remote(h,cmd+f' && bash node.sh {rank}')
+        remote(h,cmd+f' && export JSTUDY={STUDY} && bash node.sh {rank}')
     pool(launch,jobs)
     if shared:
         assert (OUT/'DONE').is_file()
@@ -143,7 +143,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
     checks=[json.loads((OUT/f'environment-{r}.json').read_text()) for r in range(8)]
     assert all(c==checks[0] for c in checks)
     assert all((OUT/f'nodes/{r}.trained').exists() for r in range(8))
-    assert len(list(OUT.glob('[0-9]*/*/*/record.json')))==8472
+    assert len(list(OUT.glob('[0-9]*/*/*/record.json')))==TOTAL
     frozen=OUT/'source'
     frozen.mkdir(exist_ok=True)
     for name in (HERE/'CODE_FILES').read_text().splitlines():
@@ -152,9 +152,11 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
     def cpu(script,*args):
         subprocess.run([sys.executable,'-Bu',script,str(OUT),*args],check=True,cwd=frozen,
                        env=dict(os.environ,CUDA_VISIBLE_DEVICES=''))
-    pool(lambda i:cpu('score.py',str(i)),range(8),int(os.environ.get('CPU_JOBS',4)))
-    cpu('analysis.py')
-    cpu('extrapolate.py',str(OUT))
+    script='market_report.py' if FOCUS else 'score.py'
+    pool(lambda i:cpu(script,str(i)),range(8),int(os.environ.get('CPU_JOBS',4)))
+    cpu('market_report.py' if FOCUS else 'analysis.py')
+    if not FOCUS:
+        cpu('extrapolate.py',str(OUT))
     (OUT/'DONE').touch()
     print('Finished',OUT/'REPORT.md')
 

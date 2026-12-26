@@ -14,6 +14,12 @@ import torch
 from matrix import (V5,BANK,FOLDS,SEEDS,Spec,grid,choose_days,stream,manifest)
 from training import fit,one,optimizer,derivatives,step
 
+from markets import FOCUS, STUDY, TOTAL, jobs, YEARS as FOCUS_YEARS
+if FOCUS:
+    import pooled
+    grid=jobs
+    FOLDS=FOCUS_YEARS
+
 COST={'1x64':13,'1x256':18,'2x128':33,'2x512':49,'4x512':92,'4x512r':96}
 
 def partition(seed,year,nodes=8):
@@ -44,7 +50,7 @@ def audit_partition():
             assert set(combined)=={c for c in grid() if year in c.years}
             jobs+=len(combined)
             sizes.append([sum(COST[c.arch] for c in shard) for shard in split])
-    assert jobs==8472
+    assert jobs==TOTAL
     print('unique annual fits',jobs,'estimated load by node',np.sum(sizes,0).tolist())
 
 def atomic(path,record):
@@ -71,7 +77,7 @@ def train(root,rank,slot):
     seed=SEEDS[slot]
     assert torch.cuda.device_count()==1 and 'H20' in torch.cuda.get_device_name(0)
     torch.use_deterministic_algorithms(True)
-    p=fit.Inputs(V5/BANK)
+    p=pooled.Panels(V5) if FOCUS else fit.Inputs(V5/BANK)
     for year in FOLDS:
         shard=partition(seed,year)[rank]
         ref=root/'timing'/str(rank)/str(seed)/f'{year}.json'
@@ -79,18 +85,23 @@ def train(root,rank,slot):
         if ref.exists():
             cap=json.loads(ref.read_text())['cap']
         elif Spec() not in shard:
-            cap=calibrate(p,year,seed)
+            cap=(pooled.calibrate if FOCUS else calibrate)(p,year,seed)
             atomic(ref,dict(cap=cap,seed=seed,year=year,shard=rank,source='calibration'))
         for spec in shard:
             folder=root/str(seed)/spec.key/str(year)
             if folder.exists():
                 rec=json.loads((folder/'record.json').read_text())
                 assert (rec['cell'],rec['seed'],rec['year'],rec['shard'])==(spec.key,seed,year,rank)
-                assert all((folder/(v['file']+'.npy')).is_file() for v in rec['points'].values())
+                if FOCUS:
+                    assert all((folder/(tag+'_'+name+'.npy')).is_file() for tag in rec['points'] for name in pooled.books(spec))
+                    assert (folder/'audit.npz').is_file()
+                else:
+                    assert all((folder/(v['file']+'.npy')).is_file() for v in rec['points'].values())
             else:
                 folder.parent.mkdir(parents=True,exist_ok=True)
                 tmp=Path(tempfile.mkdtemp(prefix='.partial-',dir=folder.parent))
-                rec=one(p,tmp,spec,seed,year,None if spec==Spec() else cap)
+                rec=(pooled.run(p,spec,seed,year,cap,tmp) if FOCUS else
+                     one(p,tmp,spec,seed,year,None if spec==Spec() else cap))
                 rec['shard']=rank
                 atomic(tmp/'record.json',rec)
                 os.rename(tmp,folder)
@@ -112,7 +123,7 @@ def check_run(root,rank):
     digest=hashlib.sha256()
     for f in files:
         digest.update(f.relative_to(source).as_posix().encode()+b'\0'+f.read_bytes())
-    info=dict(sha256=digest.hexdigest(),torch=torch.__version__,numpy=np.__version__,devices=devices,
+    info=dict(study=STUDY,sha256=digest.hexdigest(),torch=torch.__version__,numpy=np.__version__,devices=devices,
               cuda=torch.version.cuda,local_slots=os.environ.get('CUDA_VISIBLE_DEVICES','all'))
     shared={k:v for k,v in info.items() if k!='local_slots'}
     # Launch shell holds an exclusive metadata lock during this function.
@@ -120,7 +131,7 @@ def check_run(root,rank):
     if infofile.exists():
         assert json.loads(infofile.read_text())==shared,'changed code, GPU type or environment'
     else:
-        atomic(root/'design.json',manifest())
+        atomic(root/'design.json',[dict(**vars(c),key=c.key) for c in jobs()] if FOCUS else manifest())
         dest=root/'source'
         dest.mkdir(exist_ok=True)
         (dest/'shared').mkdir(exist_ok=True)

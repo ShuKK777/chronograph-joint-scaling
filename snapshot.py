@@ -1,3 +1,3 @@
-"""Relative to JOINT_V5, which points to the verified portable input bundle."""
-BANK='bank'
-CN='.'
+from markets import TARGET
+BANK='bank' if TARGET=='cn' else TARGET+'/bank'
+CN=TARGET

@@ -32,3 +32,10 @@ hosts.example
 config.example.sh
 start.sh
 H20_SSH.md
+CN_INPUTS.sha256
+markets.py
+pooled.py
+market_report.py
+prepare_markets.py
+test_markets.py
+MARKETS.md
