@@ -200,7 +200,7 @@ def collect(root,reps=5000):
         '[交互](contrasts.csv) · [按年](yearly.csv) · [模型表现](summary.csv) · [梯度和秩](geometry.csv)']
     if INDEX:
         report[0]+=' · '+KIND
-        report[-3]='主比较为 4×512 对 1×64，2048 次等更新。中证800和标普500为主池，沪深300、中证500和道指仅作迁移诊断。核查大模型绝对增益、等时和分年结果。适配为 1024+1024 步。zero_recovery 为退出零回收压力测试。成员由历史档案重建，收盘成交为代理，详见 INDICES.md。'
+        report[-3]='主比较为 4×512 对 1×64，2048 次等更新。中证800和标普500为主池，沪深300、中证500、道指30、中证1000及标普1000仅作迁移诊断。标普1000缺失历史行情，结论只适用于可观测子集。核查大模型绝对增益、等时和分年结果。适配为 1024+1024 步。zero_recovery 为退出零回收压力测试。成员由历史档案重建，收盘成交为代理，详见 INDICES.md。'
     pd.concat(ci).to_csv(root/'contrasts.csv',index=False)
     pd.concat(geometry).to_csv(root/'geometry.csv',index=False)
     df=pd.DataFrame(rows)

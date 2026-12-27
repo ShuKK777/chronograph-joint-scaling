@@ -17,7 +17,7 @@ def entries(root):
         if not (root/path).resolve().is_relative_to(root.resolve()):
             raise ValueError('Input escapes data directory')
         paths[name]=digest
-    if len(paths)!=80:
+    if len(paths)!=109 or not all(any(p.startswith(b+'/') for p in paths) for b in ('csi1000','sp1000')):
         raise ValueError('Expected the complete index release')
     return paths
 

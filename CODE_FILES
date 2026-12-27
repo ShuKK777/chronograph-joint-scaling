@@ -6,6 +6,7 @@ README.md
 SCALING.md
 analysis.py
 cluster.py
+topology.py
 fetch.py
 matrix.py
 score.py
@@ -40,6 +41,7 @@ prepare_markets.py
 test_markets.py
 MARKETS.md
 build_indices.py
+build_breadth.py
 extract_jci.py
 index_protocol.py
 test_indices.py

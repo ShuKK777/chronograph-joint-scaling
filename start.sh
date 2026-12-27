@@ -11,25 +11,25 @@ case "${1:-start}" in
   status) action=ssh-status ;;
   *) echo 'Usage: bash start.sh [check|start|resume|status] [hosts.txt]' >&2;exit 2 ;;
 esac
-case "${STUDIES:-all}" in
+case "${STUDIES:-benchmarks}" in
   all) studies=(cn us_equities us_etf focus indices indices_close) ;;
   benchmarks) studies=(indices indices_close) ;;
   independent) studies=(cn us_equities us_etf) ;;
   cn|us_equities|us_etf|focus|indices|indices_close) studies=("$STUDIES") ;;
   *) echo 'Unknown STUDIES' >&2;exit 2 ;;
 esac
-dest="${OUTPUT_DIR:-$HOME/joint-results/indices01}"
-base="${REMOTE_BASE:-joint-worker/indices01}"
-export DATA_DIR="${DATA_DIR:-$HOME/joint-indices}"
+dest="${OUTPUT_DIR:-$HOME/joint-results/joint72-01}"
+base="${REMOTE_BASE:-joint-worker/joint72-01}"
+export DATA_DIR="${DATA_DIR:-$HOME/joint-seven-72}"
 if [[ "$action" != ssh-status ]]; then
     mkdir -p "$dest"
     exec 7>"$dest/.suite"
     flock -n 7 || { echo 'A controller already owns this run';exit 1; }
     bash run.sh check
     unset HF_DATASET HF_REVISION
-    signature=$(sha256sum $(cat CODE_FILES) "$DATA_DIR/INPUTS.sha256" | sha256sum | cut -d' ' -f1)
+    signature=$({ printf 'nodes=%s\n' "${JOINT_NODES:-9}"; sha256sum $(cat CODE_FILES) "$DATA_DIR/INPUTS.sha256"; } | sha256sum | cut -d' ' -f1)
     if [[ -e "$dest/code.sha256" ]]; then
-        [[ "$(cat "$dest/code.sha256")" == "$signature" ]] || { echo 'Source changed. Use a new run directory.'; exit 2; }
+        [[ "$(cat "$dest/code.sha256")" == "$signature" ]] || { echo 'Code, inputs or node count changed. Use new output and remote directories.'; exit 2; }
     elif [[ "$action" == ssh ]]; then
         echo "$signature" > "$dest/code.sha256"
     fi

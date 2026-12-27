@@ -42,6 +42,21 @@ class Universe:
         ix=(days[:,None],cols if cols.ndim==2 else cols[None,:])
         return self.window(days,self.ranked[ix]),self.ret[ix][...,None],self.valid[ix][...,None]
 
+class TransferPanel:
+    # Independent security axis and calendar. No labels or training interface.
+    padded=True
+
+    def __init__(self,root,name,device):
+        self.dates=idx.data(root,name,'dates')
+        self.x=torch.tensor(idx.data(root,name,'X'),device=device)
+        self.pool=torch.tensor(idx.ids_at(root,name),device=device)
+        self.lag=torch.arange(1-WINDOW,1,device=device)
+
+    def inputs(self,days):
+        ids=self.pool[days].long().clamp_min(0)
+        return self.x[days[:,None,None]+self.lag,ids[:,:,None]]
+
+
 class Panels:
     def __init__(self,root,device='cuda'):
         self.device=device
@@ -51,6 +66,9 @@ class Panels:
         if INDEX:
             for i,group in enumerate(idx.GROUPS):
                 for name in group[1:]:
+                    if name in idx.TRANSFER:
+                        self.eval[name]=TransferPanel(root,name,device)
+                        continue
                     p=copy.copy(self.by_id[i])
                     p.pool=torch.tensor(idx.ids_at(root,name),device=device)
                     self.eval[name]=p

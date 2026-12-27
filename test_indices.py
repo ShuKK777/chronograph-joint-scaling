@@ -31,6 +31,21 @@ def mock_data(root):
             data[key+'_allowed']=np.ones((*prior.shape,2),bool)
         data[group[0]]=members
         for k in group[1:]:
+            if k in ix.TRANSFER:
+                # Distinct axes catch accidental indexing with parent IDs.
+                (root/k).mkdir()
+                mbr=np.ones((len(dates)-7,65),bool)
+                mbr[::2,-1]=False
+                q=rng.uniform(99,101,mbr.shape).astype('f')
+                t=dict(dates=dates[7:],ranked=np.where(asof(mbr),np.arange(65),-1).astype('i'),
+                       X=rng.normal(size=(*mbr.shape,22)).astype('f'),
+                       risk=np.full(mbr.shape,.0004,'f'),terminal=np.zeros_like(mbr),**{k:mbr})
+                for kind in ('open','close'):
+                    t[kind+'_quote']=q
+                    t[kind+'_allowed']=np.ones((*mbr.shape,2),bool)
+                for key,val in t.items():
+                    np.save(root/k/(key+'.npy'),val)
+                continue
             data[k]=np.broadcast_to(np.arange(n)<dict(csi300=300,csi500=500,dow30=30)[k],prior.shape)
         for k,v in data.items():
             np.save(folder/(k+'.npy'),v)
@@ -67,6 +82,11 @@ class Integrity(unittest.TestCase):
             root=Path(tmp)
             mock_data(root)
             panels=pooled.Panels(root,'cpu')
+            self.assertEqual(len(panels.eval),7)
+            self.assertEqual(len(panels.by_id),2)
+            for name in ix.TRANSFER:
+                self.assertFalse(hasattr(panels.eval[name],'sample'))
+                self.assertEqual(panels.eval[name].pool.shape[1],65)
             self.assertEqual(m.TOTAL,1680)
             self.assertEqual(len({j.key for j in m.jobs()}),42)
             for job in m.jobs()[:7]:
@@ -139,9 +159,10 @@ class Manifest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             p=root/MANIFEST
-            valid=''.join('a'*64+'  mock/file_'+str(i)+'\n' for i in range(80))
+            valid=''.join('a'*64+'  mock/file_'+str(i)+'\n' for i in range(109))
+            valid=valid.replace('mock/file_107','csi1000/x').replace('mock/file_108','sp1000/x')
             p.write_text(valid)
-            self.assertEqual(len(entries(root)),80)
+            self.assertEqual(len(entries(root)),109)
             for bad in ('../outside','/absolute','mock/file_1','./nested'):
                 p.write_text(valid.replace('mock/file_0',bad))
                 self.assertRaises(ValueError,entries,root)

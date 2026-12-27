@@ -3,17 +3,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-GROUPS=(('csi800','csi300','csi500'),('sp500','dow30'))
+TRANSFER=('csi1000','sp1000')
+GROUPS=(('csi800','csi300','csi500','csi1000'),('sp500','dow30','sp1000'))
 INDEX_BOOKS=sum(GROUPS,())
 
 def owner(name):
     return next(i for i,g in enumerate(GROUPS) if name in g)
 
+def parent_book(name):
+    return name if name in TRANSFER else GROUPS[owner(name)][0]
+
 def data(root,name,k):
-    return np.load(Path(root)/GROUPS[owner(name)][0]/(k+'.npy'),mmap_mode='r')
+    return np.load(Path(root)/parent_book(name)/(k+'.npy'),mmap_mode='r')
 
 def ids_at(root,name):
-    parent=GROUPS[owner(name)][0]
+    parent=parent_book(name)
     if name==parent:
         return data(root,name,'ranked')
     # Use previous trading session's snapshot. Negative positions are padding only.
@@ -67,7 +71,7 @@ def panel(root,name,kind):
     y,m=label(quote,ids)
     # Same issuer exit policy for the primary pool and its diagnostic subsets.
     i=owner(name)
-    flags=settlements(quote,get('terminal'),get(GROUPS[i][0]),i==1)
+    flags=settlements(quote,get('terminal'),get(parent_book(name)),i==1)
     cash=get('close_quote')
     return dict(dates=get('dates'),pool=ids,y=y,mask=m,risk=get('risk'),
                 allowed=get(kind+'_allowed'),flags=flags,cap=.05 if name=='dow30' else .02,
@@ -115,13 +119,24 @@ def check(root):
         membership=data(root,name,name)
         assert (dates[1:]>dates[:-1]).all() and len(np.unique(codes))==len(codes)
         assert (ids[0]==-1).all() and ids.max()<len(codes)
-        fixed=dict(csi800=800,csi300=300,csi500=500,dow30=30)
+        fixed=dict(csi800=800,csi300=300,csi500=500,dow30=30,csi1000=1000)
         if name in fixed:
             assert (membership.sum(1)==fixed[name]).all()
+        elif name=='sp1000':
+            assert ((membership.sum(1)>=990)&(membership.sum(1)<=1010)).all()
         else:
             assert ((membership.sum(1)>=500)&(membership.sum(1)<=508)).all()
+        seen=np.ones(len(codes),bool)
+        if name in TRANSFER:
+            assert np.isfinite(data(root,name,'X')).all()
+            assert dates.searchsorted('2022')>=80
+            assert (ids[dates>='2022',49]>=0).all()
+            close=data(root,name,'close_quote')
+            seen=close[0]>0
         for t in range(1,len(ids)):
-            np.testing.assert_array_equal(np.sort(ids[t,ids[t]>=0]),np.flatnonzero(membership[t-1]))
+            if name in TRANSFER:
+                seen |= close[t]>0
+            np.testing.assert_array_equal(np.sort(ids[t,ids[t]>=0]),np.flatnonzero(membership[t-1]&seen))
         for kind in ('open','close'):
             q=data(root,name,kind+'_quote')
             allowed=data(root,name,kind+'_allowed')

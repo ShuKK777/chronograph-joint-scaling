@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from markets import STUDY,FOCUS,TOTAL
+from topology import NODES,GPUS,WORLD
 import json,os,shlex,subprocess,sys,re,uuid,shutil,fcntl
 
 HERE=Path(__file__).resolve().parent
@@ -16,8 +17,8 @@ quote=shlex.quote
 def hosts(file):
     items=[x.split('#',1)[0].strip() for x in Path(file).read_text().splitlines()]
     items=list(filter(bool,items))
-    if len(set(items))!=8 or len(items)!=8 or not all(re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]*',h) for h in items):
-        raise ValueError('Expected 8 different SSH aliases, one per line. Use ~/.ssh/config for ports and keys.')
+    if len(set(items))!=NODES or len(items)!=NODES or not all(re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]*',h) for h in items):
+        raise ValueError(f'Expected {NODES} different SSH aliases, one per line. Use ~/.ssh/config for ports and keys.')
     return items
 
 def remote(h,cmd,capture=False):
@@ -31,16 +32,16 @@ def sync(src,dest,filters=()):
     subprocess.run(['rsync','-a','--partial-dir=.rsync-tmp','--no-owner','--no-group',
                     '-e',shlex.join(SSH),*filters,src,dest],check=True)
 
-def pool(fn,items,n=8):
+def pool(fn,items,n=NODES):
     with ThreadPoolExecutor(max_workers=n) as workers:
         return list(workers.map(fn,items))
 
 def gpu_check(rows):
-    if len(rows)!=8 or any(len(row['devices'])!=8 for row in rows):
-        raise ValueError('Expected 8 GPU UUIDs on each of 8 nodes')
+    if len(rows)!=NODES or any(len(row['devices'])!=GPUS for row in rows):
+        raise ValueError(f'Expected {GPUS} GPU UUIDs on each of {NODES} nodes')
     ids=[gpu for row in rows for gpu in row['devices']]
-    if len(ids)!=64 or len(set(ids))!=64:
-        raise ValueError('Expected 64 unique H20 UUIDs across 8 servers')
+    if len(ids)!=WORLD or len(set(ids))!=WORLD:
+        raise ValueError(f'Expected {WORLD} unique H20 UUIDs across {NODES} servers')
     if len(set(tuple(row['versions']) for row in rows))!=1:
         raise ValueError('Match Python, PyTorch, CUDA, NumPy, pandas and Numba on all nodes')
 
@@ -69,8 +70,11 @@ def main(action,file):
         raise ValueError('REMOTE_BASE must be a simple absolute or home-relative path')
     nodes=hosts(file)
     OUT.mkdir(exist_ok=True,parents=True)
-    lock=(OUT/'.coordinator').open('w')
-    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with (OUT/'.coordinator').open('w') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        coordinate(action,nodes)
+
+def coordinate(action,nodes):
     if (OUT/'DONE').exists():
         print('Already complete',OUT);return
     token=uuid.uuid4().hex
@@ -99,7 +103,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
     if not shared and (not shutil.which('rsync') or not all(row['rsync'] for row in rows)):
         raise RuntimeError('Install rsync on coordinator and nodes for non-shared mode')
     mode='shared' if shared else 'rsync'
-    print('Verified 64 H20s. Mode:',mode,'versions:',rows[0]['versions'],flush=True)
+    print(f'Verified {WORLD} H20s. Mode:',mode,'versions:',rows[0]['versions'],flush=True)
     if action=='ssh-check':
         return
     config=dict(study=STUDY,mode=mode,hosts=nodes,versions=rows[0]['versions'],base=REMOTE)
@@ -131,7 +135,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
             cmd=f'cd {quote(str(HERE))} && export DATA_DIR={quote(str(DATA))} OUTPUT_DIR={quote(str(OUT))} TRAIN_ONLY=0'
         else:
             cmd=f'cd {REMOTE}/node-{rank}/code && export DATA_DIR="$PWD/../inputs" OUTPUT_DIR="$PWD/../out" TRAIN_ONLY=1'
-        remote(h,cmd+f' && export JSTUDY={STUDY} && bash node.sh {rank}')
+        remote(h,cmd+f' && export JOINT_NODES={NODES} JSTUDY={STUDY} && bash node.sh {rank}')
     pool(launch,jobs)
     if shared:
         assert (OUT/'DONE').is_file()
@@ -143,9 +147,9 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
         sync(src,str(OUT)+'/', ['--exclude=.*','--exclude=source/','--exclude=experiment.json','--exclude=logs/'])
         sync(src+'experiment.json',str(OUT/f'environment-{rank}.json'))
     pool(gather,jobs,3)
-    checks=[json.loads((OUT/f'environment-{r}.json').read_text()) for r in range(8)]
-    assert all(c==checks[0] for c in checks)
-    assert all((OUT/f'nodes/{r}.trained').exists() for r in range(8))
+    checks=[json.loads((OUT/f'environment-{r}.json').read_text()) for r in range(NODES)]
+    assert all(c==checks[0] and c['nodes']==NODES for c in checks)
+    assert all((OUT/f'nodes/{r}.trained').exists() for r in range(NODES))
     assert len(list(OUT.glob('[0-9]*/*/*/record.json')))==TOTAL
     frozen=OUT/'source'
     frozen.mkdir(exist_ok=True)
@@ -156,7 +160,7 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
         subprocess.run([sys.executable,'-Bu',script,str(OUT),*args],check=True,cwd=frozen,
                        env=dict(os.environ,CUDA_VISIBLE_DEVICES=''))
     script='market_report.py' if FOCUS else 'score.py'
-    pool(lambda i:cpu(script,str(i)),range(8),int(os.environ.get('CPU_JOBS',4)))
+    pool(lambda i:cpu(script,str(i)),range(GPUS),int(os.environ.get('CPU_JOBS',4)))
     cpu('market_report.py' if FOCUS else 'analysis.py')
     if not FOCUS:
         cpu('extrapolate.py',str(OUT))

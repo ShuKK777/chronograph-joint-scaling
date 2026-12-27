@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 umask 077
 source env.sh
 rank="${1:-${NODE_RANK:-${SLURM_NODEID:-${GROUP_RANK:-${RANK:-}}}}}"
-[[ "$rank" =~ ^[0-7]$ ]] || { echo 'Expect one node process for each node rank 0..7'; exit 2; }
+[[ "$rank" =~ ^[0-8]$ ]] && ((rank < JOINT_NODES)) || { echo "Expected rank 0..$((JOINT_NODES-1))"; exit 2; }
 mkdir -p "$OUT"/{logs,nodes}
 [[ ! -e "$OUT/DONE" ]] || { echo "Already complete $OUT"; exit 0; }
 exec 9>"$OUT/node-$rank.lock"
@@ -29,13 +29,13 @@ wait_for() {
     local stage=$1 start=$SECONDS
     while true;do
         local count=0
-        for j in {0..7};do
+        for ((j=0; j<JOINT_NODES; ++j));do
             if [[ -f "$OUT/nodes/$j.$stage" ]];then ((++count));fi
             if [[ -f "$OUT/nodes/$j.failed" && $((SECONDS-start)) -gt 300 ]]; then
                 echo "Rank $j failed. Inspect $OUT/logs"; return 1
             fi
         done
-        if ((count==8));then return 0;fi
+        if ((count==JOINT_NODES));then return 0;fi
         if ((SECONDS-start > ${BARRIER_SECONDS:-259200}));then echo "Timed out at $stage";return 1;fi
         sleep 15
     done
@@ -57,7 +57,10 @@ score=score.py
 report=analysis.py
 if [[ "${JSTUDY:-cn}" == focus || "${JSTUDY:-cn}" == indices* ]]; then score=market_report.py; report=market_report.py; fi
 if [[ ! -f "$OUT/nodes/$rank.scored" ]];then
-    CUDA_VISIBLE_DEVICES="" python -Bu "$score" "$OUT" "$rank" > "$log/score.log" 2>&1
+    # Scoring is by seed. The ninth host contributes training, with no ninth seed.
+    if ((rank < 8)); then
+        CUDA_VISIBLE_DEVICES="" python -Bu "$score" "$OUT" "$rank" > "$log/score.log" 2>&1
+    fi
     touch "$OUT/nodes/$rank.scored"
 fi
 if [[ "$rank" == 0 ]];then

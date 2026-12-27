@@ -11,6 +11,7 @@ import tempfile
 import shutil
 import numpy as np
 import torch
+from topology import NODES,GPUS
 from matrix import (V5,BANK,FOLDS,SEEDS,Spec,grid,choose_days,stream,manifest)
 from training import fit,one,optimizer,derivatives,step
 
@@ -22,7 +23,7 @@ if FOCUS:
 
 COST={'1x64':13,'1x256':18,'2x128':33,'2x512':49,'4x512':92,'4x512r':96}
 
-def partition(seed,year,nodes=8):
+def partition(seed,year,nodes=NODES):
     rng=np.random.default_rng([seed,year,3317])
     cells=[c for c in grid() if year in c.years]
     rng.shuffle(cells)
@@ -37,21 +38,30 @@ def partition(seed,year,nodes=8):
         if Spec() in s:
             s.remove(Spec())
             s.insert(0,Spec())
+    # Rotate the slightly heavier bundles across physical cards over time.
+    # Keep the historical eight-host order when selecting that topology.
+    if nodes==9:
+        offset=(4*(year-FOLDS[0])+SEEDS.index(seed))%nodes
+        shards=shards[offset:]+shards[:offset]
     return shards
 
 def audit_partition():
+    assert len(SEEDS)==GPUS
     jobs=0
     sizes=[]
     for seed in SEEDS:
         for year in FOLDS:
             split=partition(seed,year)
             combined=[c for shard in split for c in shard]
+            assert len(split)==NODES and all(split)
             assert len(set(combined))==len(combined)
             assert set(combined)=={c for c in grid() if year in c.years}
             jobs+=len(combined)
             sizes.append([sum(COST[c.arch] for c in shard) for shard in split])
     assert jobs==TOTAL
-    print('unique annual fits',jobs,'estimated load by node',np.sum(sizes,0).tolist())
+    loads=np.asarray(sizes).reshape(GPUS,len(FOLDS),NODES).sum(axis=1)
+    print('unique annual fits',jobs,'estimated load by node',loads.sum(0).tolist(),
+          'per GPU min/max',int(loads.min()),int(loads.max()))
 
 def atomic(path,record):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -74,6 +84,7 @@ def calibrate(p,year,seed):
     return sum(times)
 
 def train(root,rank,slot):
+    assert 0<=rank<NODES and 0<=slot<GPUS
     seed=SEEDS[slot]
     assert torch.cuda.device_count()==1 and 'H20' in torch.cuda.get_device_name(0)
     torch.use_deterministic_algorithms(True)
@@ -113,9 +124,11 @@ def train(root,rank,slot):
 
 def check_run(root,rank):
     audit_partition()
-    if torch.cuda.device_count()!=8:
+    if not 0<=rank<NODES:
+        raise ValueError('Invalid node rank')
+    if torch.cuda.device_count()!=GPUS:
         raise RuntimeError('Need exactly 8 GPUs visible to each node process')
-    devices=[torch.cuda.get_device_name(i) for i in range(8)]
+    devices=[torch.cuda.get_device_name(i) for i in range(GPUS)]
     assert all('H20' in d for d in devices)
     source=Path(__file__).resolve().parent
     # Never snapshot local controller settings, hostnames or unrelated files.
@@ -125,7 +138,7 @@ def check_run(root,rank):
         digest.update(f.relative_to(source).as_posix().encode()+b'\0'+f.read_bytes())
     if (V5/'INPUTS.sha256').is_file():
         digest.update((V5/'INPUTS.sha256').read_bytes())
-    info=dict(study=STUDY,sha256=digest.hexdigest(),torch=torch.__version__,numpy=np.__version__,devices=devices,
+    info=dict(study=STUDY,nodes=NODES,sha256=digest.hexdigest(),torch=torch.__version__,numpy=np.__version__,devices=devices,
               cuda=torch.version.cuda,local_slots=os.environ.get('CUDA_VISIBLE_DEVICES','all'))
     shared={k:v for k,v in info.items() if k!='local_slots'}
     # Launch shell holds an exclusive metadata lock during this function.
