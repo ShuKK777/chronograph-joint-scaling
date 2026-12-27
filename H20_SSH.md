@@ -2,7 +2,7 @@
 
 本教程适用于 **8 台机器 × 每台 8 张 H20，共 64 张卡**。脚本会启动 64 个独立训练进程，并按架构耗时估计平衡各节点工作量。无需 DDP、NCCL 跨机同步或手工拆分种子。一台只有 1 张 H20 的八机集群不能直接使用当前配置。
 
-默认运行 cn、us_equities、us_etf、focus 四组，每组跑完并汇总后启动下一组。[多市场实验设计](MARKETS.md) 包含抽样、预算、信号时点和结果判据。原单市场配置和输入包不能直接复用。请选择新的代码目录、缓存及输出目录。
+默认运行 cn、us_equities、us_etf、focus、indices、indices_close 六组，每组跑完并汇总后启动下一组。[多市场实验设计](MARKETS.md) 包含抽样、预算、信号时点和结果判据。原单市场配置和输入包不能直接复用。请选择新的代码目录、缓存及输出目录。
 
 ## 1　规划控制机、数据和空间
 
@@ -11,9 +11,9 @@
 |检查项|共享文件系统|各机独立磁盘|
 |---|---|---|
 |代码和输入|八台可见相同绝对路径|控制机自动 rsync 分发|
-|控制机或共享输出空间|建议至少 2 TB|控制机建议至少 2 TB|
-|每台本地空间|留出环境及临时缓存|建议 300–400 GB，若控制机也是工作机还要叠加汇总空间|
-|网络传输|主要是共享存储读写|每台每组约 5 GiB 输入，四次分组回传，建议按 1.5 TB 规划总传输|
+|控制机或共享输出空间|建议至少 3 TB|控制机建议至少 3 TB|
+|每台本地空间|留出环境及临时缓存|建议 400–500 GB，若控制机也是工作机还要叠加汇总空间|
+|网络传输|主要是共享存储读写|每台每组约 6.3 GiB 输入，六次分组回传，建议按 2 TB 规划总传输|
 |回测|每台负责一个种子|全部分片收齐后由控制机 CPU 汇总，默认 4 进程|
 
 训练节点建议 128 GB 以上主存。全量耗时受 GPU 吞吐、作业负载、共享盘和回传速度影响。先用首批完成的任务估算。不要把不同 GPU 型号的等时预算合并。
@@ -91,7 +91,7 @@ done < hosts.txt
 
 ## 4　选择一种数据准备方式
 
-**从私有 Hugging Face 仓库加载**。只有控制机需要登录。先在当前环境完成授权，设置数据集名和包含三市场的完整提交号，写入 local.sh。仅把仓库标识和版本写入文件，令牌只在官方提示中输入。示例中的占位符请换成实际值。
+**从私有 Hugging Face 仓库加载**。只有控制机需要登录。先在当前环境完成授权，设置数据集名和包含三市场和指数面板的完整提交号，写入 local.sh。仅把仓库标识和版本写入文件，令牌只在官方提示中输入。示例中的占位符请换成实际值。
 
 ```bash
 hf auth login
@@ -102,14 +102,14 @@ export HF_REVISION="full-commit-sha"
 CONFIG
 ```
 
-启动检查时会自动拉取文件并校验。新版本需要 46 个 NumPy 数组和 features.json，约 5 GiB。受限网络下可以先在有权限的控制机运行 `source local.sh && source env.sh && python -B fetch.py`，随后把 DATA_DIR 安全同步到目标控制机。本机已有数据时跳过登录，直接将 DATA_DIR 指向同时包含 cn、bank、us_equities、us_etf 与 features.json 的目录。禁止向工作机复制令牌。
+启动检查时会自动拉取文件并校验。新版本需要 80 项文件，约 6.3 GiB。受限网络下可以先在有权限的控制机运行 `source local.sh && source env.sh && python -B fetch.py`，随后把 DATA_DIR 安全同步到目标控制机。本机已有数据时跳过登录，直接将 DATA_DIR 指向同时包含 cn、bank、us_equities、us_etf、csi800、sp500 与 features.json 的目录，并保留私有仓库根目录的 INPUTS.sha256。离线复用时请取消 HF_DATASET 配置。禁止向工作机复制令牌。
 
 ## 5　填写控制机 local.sh
 
 ```bash
-export DATA_DIR="$HOME/joint-markets"
-export OUTPUT_DIR="$HOME/joint-results/markets01"
-export REMOTE_BASE="joint-worker/markets01"
+export DATA_DIR="$HOME/joint-indices"
+export OUTPUT_DIR="$HOME/joint-results/indices01"
+export REMOTE_BASE="joint-worker/indices01"
 export CPU_JOBS=4
 export STUDIES=all
 # 如果 SSH 登录后默认环境无法调用正确的 python，则设置各机相同的激活脚本路径
@@ -118,7 +118,7 @@ export STUDIES=all
 # export FORCE_RSYNC=1
 ```
 
-可选 STUDIES 为 all（默认完整）、independent（三个市场独立）、focus（含本地 H1 对照）、cn、us_equities 或 us_etf。只看核心假设可先设 focus，后续改回 all 并复用同一输出根目录时，已完成的 focus 会跳过。代码、输入和节点配置保持一致。
+可选 STUDIES 为 all（默认完整）、benchmarks（仅两组指数对照）、indices（开盘）、indices_close（收盘）、independent（三个市场独立）、focus（含本地 H1 对照）、cn、us_equities 或 us_etf。只做[历史指数对照](INDICES.md)可先设 benchmarks，后续改回 all 并复用同一输出根目录时，已完成的组 会跳过。代码、输入和节点配置保持一致。
 
 REMOTE_BASE 可以是相对远端主目录的路径或简单绝对路径，不能含空格、波浪号或 ..。输出目录和远端目录必须与其他实验隔离。local.sh、hosts.txt 已加入 .gitignore，远程分发也不会复制它们。所有节点的激活脚本须支持在非交互 bash 中运行。若使用 Conda，可在各机相同路径准备一个小脚本，先 source 对应的 conda.sh 再 conda activate，令 REMOTE_ENV 指向它。
 
@@ -129,7 +129,7 @@ cd "$HOME/chronograph-joint-scaling"
 bash start.sh check
 ```
 
-正常时会通过CPU 合成测试、分片核验、47 个文件的哈希检查、八台节点环境检查，并显示 Verified 64 H20s 和 shared 或 rsync。检查阶段不会训练真实行情。若 OUTPUT_DIR 已有 DONE，脚本视其为完成的运行，新实验请先换目录。
+正常时会通过CPU 合成测试、分片核验、80 个文件的哈希检查、八台节点环境检查，并显示 Verified 64 H20s 和 shared 或 rsync。检查阶段不会训练真实行情。若 OUTPUT_DIR 已有 DONE，脚本视其为完成的运行，新实验请先换目录。
 
 推荐在控制机使用 tmux。以下启动一次即可，不要在八台机器各执行一次。
 
@@ -153,21 +153,21 @@ tail -n 40 "$HOME/joint64.log"
 共享盘模式直接读取记录。独立盘模式由控制机通过 SSH 查询各节点的已提交单元数。训练中可在某个节点执行 nvidia-smi。使用默认远端路径时，查看 rank 0 日志的示例如下。
 
 ```bash
-ssh h20-01 'tail -n 4 joint-worker/markets01/focus/node-0/out/logs/node-0-*/train_0.log'
+ssh h20-01 'tail -n 4 joint-worker/indices01/indices/node-0/out/logs/node-0-*/train_0.log'
 ```
 
 中断后先确认旧任务已停止，保持 hosts.txt 顺序、代码、软件版本、数据和输出路径不变，执行 `bash start.sh resume`。恢复会跳过已原子提交的完整年度单元，中途未完成的一次年度训练从头重跑。不要删除锁文件或伪造完成标记。独立盘模式会在全体训练完成后回收分片，H100 数据不要混入 H20 输出目录。
 
 ```bash
 source local.sh
-for study in cn us_equities us_etf focus; do
+for study in cn us_equities us_etf focus indices indices_close; do
   dir="$OUTPUT_DIR/$study"
   test -f "$dir/DONE" && test -s "$dir/REPORT.md" && echo "$study 完成"
 done
 ls "$OUTPUT_DIR/focus"/{REPORT.md,summary.csv,contrasts.csv,yearly.csv,seeds.csv,geometry.csv}
 ```
 
-每组选定的任务目录均需同时看到 DONE 和 REPORT.md。独立三个市场各 8,472 个年度单元，focus 是 5,520 个，共 30,936 个。focus 的主结果看 contrasts.csv 里 primary 为 True 的行，联合训练及适配要一起看 big_gain 与 interaction。独立市场各自的其他产物如下。
+每组选定的任务目录均需同时看到 DONE 和 REPORT.md。独立三个市场各 8,472 个年度单元，focus 是 5,520 个，indices 和 indices_close 各 1,680 个，合计 34,296 个。focus 和两组指数的主结果看 contrasts.csv 里 primary 为 True 的行，联合训练及适配要一起看 big_gain 与 interaction。独立市场各自的其他产物如下。
 
 |产物|如何使用|
 |---|---|
@@ -186,7 +186,7 @@ ls "$OUTPUT_DIR/focus"/{REPORT.md,summary.csv,contrasts.csv,yearly.csv,seeds.csv
 |Permission denied 或 SSH 一直等待|从控制机逐台执行 ssh -o BatchMode=yes，核对公钥、主机指纹、端口、跳板和 ssh-agent|
 |非交互 SSH 找不到 python|设置 REMOTE_ENV，核对激活后 python 路径及 CUDA 版本|
 |设备不足或 UUID 重复|排查重复别名、容器 GPU 映射、CUDA_VISIBLE_DEVICES 以及单节点 GPU 数量|
-|输入校验失败|确认 DATA_DIR 包含四个子目录及 features.json，HF_REVISION 指向新数据提交，重新获取损坏文件，保留原 SHA-256 清单|
+|输入校验失败|确认 DATA_DIR 包含六个子目录及 features.json，HF_REVISION 指向新数据提交，重新获取损坏文件，使用私有包内的 SHA-256 清单，公开仓库中的旧版同名文件仅供历史复现|
 |rsync 失败或空间不足|检查路径权限和 df -h，在同一目录重试，保留远端已完成分片|
 |某张卡显存不足|先检查共用 GPU 的其他进程与配额。若必须调微批，统一修改全部配置，并改用全新实验目录|
 |训练计数已满 但没有 DONE|检查分片回传、CPU 回测和汇总日志。只有 DONE 和报告齐全才是完成|

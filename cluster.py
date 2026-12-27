@@ -123,6 +123,8 @@ def check_run(root,rank):
     digest=hashlib.sha256()
     for f in files:
         digest.update(f.relative_to(source).as_posix().encode()+b'\0'+f.read_bytes())
+    if (V5/'INPUTS.sha256').is_file():
+        digest.update((V5/'INPUTS.sha256').read_bytes())
     info=dict(study=STUDY,sha256=digest.hexdigest(),torch=torch.__version__,numpy=np.__version__,devices=devices,
               cuda=torch.version.cuda,local_slots=os.environ.get('CUDA_VISIBLE_DEVICES','all'))
     shared={k:v for k,v in info.items() if k!='local_slots'}

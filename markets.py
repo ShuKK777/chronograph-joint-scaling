@@ -13,10 +13,16 @@ TIMEZONES=('Asia/Shanghai','America/New_York','America/New_York')
 FIRST=80
 YEARS=tuple(range(2022,2027))
 STUDY=os.getenv('JSTUDY','cn')
-if STUDY not in (*NAMES,'focus'):
+INDEX=STUDY in ('indices','indices_close')
+KIND='close' if STUDY=='indices_close' else 'open'
+if INDEX:
+    NAMES=('csi800','sp500')
+    BASE=(800,500)
+    SIZES=((200,800),(125,500))
+elif STUDY not in (*NAMES,'focus'):
     raise ValueError(STUDY)
-FOCUS=STUDY=='focus'
-TARGET=NAMES[0] if FOCUS else STUDY
+FOCUS=STUDY=='focus' or INDEX
+TARGET='cn' if FOCUS else STUDY
 DRAWS=32
 BATCH=32
 
@@ -33,7 +39,7 @@ class Job:
 
     @property
     def sources(self):
-        return tuple(range(3)) if self.mode=='adapt' else self.targets
+        return tuple(range(len(NAMES))) if self.mode=='adapt' else self.targets
 
     @property
     def years(self):
@@ -42,6 +48,11 @@ class Job:
 def jobs():
     result=[]
     for arch in ARCH:
+        if INDEX:
+            for i,(small,_) in enumerate(SIZES):
+                result.extend([Job(arch,'width',(i,),small),Job(arch,'width',(i,)),Job(arch,'adapt',(i,))])
+            result.append(Job(arch,'pool',(0,1)))
+            continue
         for i,sizes in enumerate(SIZES):
             result.extend(Job(arch,'width',(i,),n) for n in sizes)
             result.append(Job(arch,'thin',(i,),sizes[0]))
@@ -82,7 +93,7 @@ def sources(job,seed,year,steps=2048):
 def schedule(job,tables,seed,year,steps=2048):
     src=sources(job,seed,year,steps)
     batch=np.empty((steps,BATCH),'i')
-    cols=np.empty((steps,DRAWS),'i')
+    cols=np.empty((steps,BATCH,DRAWS) if INDEX else (steps,DRAWS),'i')
     for i in job.sources:
         ix=np.flatnonzero(src==i)
         days=eligible(tables[i]['time'],year,tables[i]['ranked'] if job.mode=='deep' else None)
@@ -95,7 +106,17 @@ def schedule(job,tables,seed,year,steps=2048):
         if job.mode=='thin':
             choices=np.random.default_rng([seed,i,501]).permutation(BASE[i])[:width]
         rng=np.random.default_rng([seed,year,i,212])
-        cols[ix]=np.stack([rng.choice(choices,DRAWS,replace=False) for _ in ix])
+        draws=np.stack([rng.choice(choices,DRAWS,replace=False) for _ in ix])
+        if INDEX:
+            # Uniform rotation over all share classes present on each date.
+            available=tables[i]['width'][batch[ix]]
+            assert available.min()>=width
+            if job.size:
+                available=np.full_like(available,width)
+            shift=np.random.default_rng([seed,year,i,213]).integers(available)
+            cols[ix]=(draws[:,None,:]+shift[:,:,None])%available[:,:,None]
+        else:
+            cols[ix]=draws
     return src,batch,cols
 
 def load(root,i,keys):
@@ -103,9 +124,13 @@ def load(root,i,keys):
 
 def tables(root):
     out=[]
-    for i in range(3):
+    for i in range(len(NAMES)):
         a=load(root,i,'dates ranked')
         a['time']=calendars(a['dates'],i)
+        if INDEX:
+            a['width']=(a['ranked']>=0).sum(1)
+            if KIND=='close':
+                a['time']=(a['time'][0],)*2
         out.append(a)
     return out
 

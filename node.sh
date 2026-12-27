@@ -55,7 +55,7 @@ if [[ "${TRAIN_ONLY:-0}" == 1 ]]; then exit 0;fi
 wait_for trained
 score=score.py
 report=analysis.py
-if [[ "${JSTUDY:-cn}" == focus ]]; then score=market_report.py; report=market_report.py; fi
+if [[ "${JSTUDY:-cn}" == focus || "${JSTUDY:-cn}" == indices* ]]; then score=market_report.py; report=market_report.py; fi
 if [[ ! -f "$OUT/nodes/$rank.scored" ]];then
     CUDA_VISIBLE_DEVICES="" python -Bu "$score" "$OUT" "$rank" > "$log/score.log" 2>&1
     touch "$OUT/nodes/$rank.scored"
@@ -63,7 +63,7 @@ fi
 if [[ "$rank" == 0 ]];then
     wait_for scored
     CUDA_VISIBLE_DEVICES="" python -Bu "$report" "$OUT" > "$log/analysis.log" 2>&1
-    if [[ "${JSTUDY:-cn}" != focus ]]; then
+    if [[ "$report" == analysis.py ]]; then
         CUDA_VISIBLE_DEVICES="" python -Bu extrapolate.py "$OUT" "$OUT" >> "$log/analysis.log" 2>&1
     fi
     touch "$OUT/DONE"

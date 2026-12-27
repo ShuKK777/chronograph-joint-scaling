@@ -39,3 +39,8 @@ market_report.py
 prepare_markets.py
 test_markets.py
 MARKETS.md
+build_indices.py
+extract_jci.py
+index_protocol.py
+test_indices.py
+INDICES.md

@@ -69,14 +69,14 @@ def target_jvp(mu, dm, old, do, ids, diag, c, cap, q, dq):
 
 
 @njit(cache=True)
-def sweep(mkt, mu, dmu, bps, length=0, mode='full', burn=8, state=None):
+def sweep(mkt, mu, dmu, bps, length=0, mode='full', burn=8, state=None, cap=.02, ends=None):
     """Evaluate all dates once. Burn-in uses a differentiable, unscored prior prefix.
     'carry' preserves the exact forward state but drops sensitivities every L decisions.
     """
     pool, diag, allowed, pnl, ref, h = mkt
     m, k, p = dmu.shape
     days, n = pnl.shape
-    assert mu.shape==(m,k) and days==h*m and k>=50
+    assert mu.shape==(m,k) and days==h*m and k*cap>=1
     assert mode in ('full','cash','carry','burn') and bps>=0
     if mode=='full':
         length = m
@@ -104,7 +104,7 @@ def sweep(mkt, mu, dmu, bps, length=0, mode='full', burn=8, state=None):
         first = max(0,start-burn) if mode=='burn' else start
         for t in range(first,min(m,start+length)):
             ids = pool[t]
-            nf, ns = target_jvp(mu[t],dmu[t],old,do,ids,diag[t],c,.02,q,dq)
+            nf, ns = target_jvp(mu[t],dmu[t],old,do,ids,diag[t],c,cap,q,dq)
             if t>=start:
                 free[t],stay[t] = nf,ns
             for i in range(k):
@@ -173,6 +173,10 @@ def sweep(mkt, mu, dmu, bps, length=0, mode='full', burn=8, state=None):
                 for j in range(n):
                     if old[j]>0.:
                         old[j] *= (1.+pnl[day,j])/(1.+r)
+                        if ends is not None and ends[day,j]:
+                            # A terminal settlement transfers residual wealth to cash, not a trade.
+                            assert p==0
+                            old[j]=0.
                         for b in range(p):
                             do[j,b] = ((1.+pnl[day,j])*do[j,b]-old[j]*dr[b])/(1.+r)
     return obj*1e4/days,grad*1e4/days,net,vol,free,stay

@@ -108,17 +108,20 @@ print(json.dumps(dict(shared=shared,devices=ids,rsync=bool(shutil.which('rsync')
         assert json.loads(dest.read_text())==config,'Keep the same hosts and storage when resuming'
     else:
         dest.write_text(json.dumps(config))
+    from fetch import entries,MANIFEST
+    transfer=OUT/'private-input-files'
+    transfer.write_text(''.join(n+'\n' for n in [MANIFEST,*entries(DATA)]))
     jobs=list(enumerate(nodes))
     def stage(job):
         rank,h=job
         base=f'{REMOTE}/node-{rank}'
         remote(h,f'mkdir -p {base}/code {base}/inputs {base}/out')
         sync(str(HERE)+'/',f'{h}:{base}/code/',['--files-from='+str(HERE/'CODE_FILES')])
-        sync(str(DATA)+'/',f'{h}:{base}/inputs/',['--copy-links','--files-from='+str(HERE/'INPUT_FILES')])
+        sync(str(DATA)+'/',f'{h}:{base}/inputs/',['--copy-links','--files-from='+str(transfer)])
         remote(h,f'cd {base}/code && export DATA_DIR="$PWD/../inputs" && source env.sh && python -B fetch.py')
     if not shared:
         # Output aggregation requires substantial local space on first launch.
-        for name in (HERE/'INPUT_FILES').read_text().splitlines():
+        for name in transfer.read_text().splitlines():
             if not (DATA/name).is_file():
                 raise ValueError('Missing verified input '+name)
         pool(stage,jobs,3)

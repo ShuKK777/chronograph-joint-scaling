@@ -1,8 +1,8 @@
 # Copy to local.sh on the controller. Keep this file private. Never add a token here.
 # Each new experiment needs a fresh output directory and, for rsync, fresh REMOTE_BASE.
-export DATA_DIR="$HOME/joint-markets"
-export OUTPUT_DIR="$HOME/joint-results/markets01"
-export REMOTE_BASE="joint-worker/markets01"
+export DATA_DIR="$HOME/joint-indices"
+export OUTPUT_DIR="$HOME/joint-results/indices01"
+export REMOTE_BASE="joint-worker/indices01"
 export CPU_JOBS=4
 export HF_HUB_DOWNLOAD_TIMEOUT=180
 # Set this to the activation file on every GPU host, if needed.
@@ -12,5 +12,5 @@ export HF_HUB_DOWNLOAD_TIMEOUT=180
 # export HF_REVISION="commit-sha"
 # export FORCE_RSYNC=1
 
-# all, independent, focus, cn, us_equities, or us_etf
+# all, benchmarks, indices, indices_close, independent, focus, cn, us_equities, or us_etf
 export STUDIES=all

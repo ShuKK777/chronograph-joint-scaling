@@ -94,9 +94,16 @@ def predict(model,p,days):
     for part in range(0,len(days),MICRO):
         j = torch.as_tensor(days[part:part+MICRO],device=p.x.device)
         z,states = model(p.inputs(j))
+        valid=None
+        if getattr(p,'padded',False):
+            valid=(p.pool[j]>=0)[...,None]
+            count=valid.sum(1,True).clamp_min(1)
+            z=(z-(z*valid).sum(1,True)/count)*valid
+            z=z/(z.square().sum(1,True)/count).sqrt().clamp_min(1e-6)
         result.append(z.cpu().numpy())
         for i,h in enumerate(states+[z]):
-            a = (h-h.mean(1,True)).flatten(0,1).double()
+            centered=h-h.mean(1,True) if valid is None else (h-(h*valid).sum(1,True)/count)*valid
+            a = centered.flatten(0,1).double()
             cov[i] = cov[i]+a.T@a
     scores = np.concatenate(result)
     assert np.isfinite(scores).all()

@@ -10,7 +10,12 @@ prepare() {
     JSTUDY=cn CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
     JSTUDY=focus CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
     python -B fetch.py
-    python -B markets.py
+    JSTUDY=cn python -B markets.py
+    for study in indices indices_close; do
+        JSTUDY="$study" CUDA_VISIBLE_DEVICES="" python -B cluster.py audit
+        JSTUDY="$study" CUDA_VISIBLE_DEVICES="" python -B -m unittest -v test_indices
+    done
+    python -B index_protocol.py
 }
 case "${1:-}" in
     check) prepare ;;
